@@ -1,0 +1,157 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+
+\title{How Many Principal Components Does a Handwritten Digit Need?}
+
+\author{%
+  B.~Edward LeStrange \\
+  Department of Mathematics, University of Tennessee, Knoxville \\
+  \texttt{brendan@vols.utk.edu}
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Data in science is often immensely high dimensional, but only a few directions in that data are usually needed in order to make sense of it. Principal component analysis (PCA) is one of the most common ways to find them. In this paper, I ask how many principal components are needed to describe images of handwritten digits, and how much of the information about which digit is shown survives when each image is compressed. I derive PCA from the singular value decomposition (SVD) of the centered data, implement it directly, and apply it to the scikit-learn digits dataset, which has 1{,}797 images of size $8\times 8$ (64 features). I find that 21 components explain 90\% of the variance and 29 explain 95\%. Even the first two components, which only explain 28.5\% of the variance, separate several of the digits without seeing the labels. I then vary the number of components $m$ and train a logistic regression classifier on the first $m$ scores. With $m=10$ the test accuracy is 94.7\%, and with $m=20$ it is 96.2\%, which is almost the same as the 96.4\% from using all 64 pixels. So a few components keep almost everything needed to tell the digits apart.
+\end{abstract}
+
+\section{Introduction}
+Most of the data that we collect in science is high dimensional, but that does not mean that every dimension carries new information. Crucial to making sense of this kind of data is finding the few directions that actually matter. Images are a good example of this. Neighboring pixels in an image are strongly correlated, so an image that is described by many pixel values usually lies close to a much smaller subspace. Finding that subspace makes the data easier to visualize, cheaper to store, and often easier to model, which is why dimensionality reduction is such a common first step in machine learning.
+
+The oldest and most widely used method for this is principal component analysis \cite{Pearson:1901,Hotelling:1933,Jolliffe:2016}. PCA replaces the original features with a small number of uncorrelated linear combinations of them, called principal components, which are ordered by how much of the variance in the data each one captures. It is used in almost every field that deals with large amounts of data, for example in face recognition, where the principal components of face images are called ``eigenfaces'' \cite{Turk:1991}, and in neuroscience, where PCA is used to summarize the activity of large populations of neurons recorded at the same time \cite{Cunningham:2014aa}.
+
+The reason why handwritten digits are a good test case for PCA is that everything PCA produces can be checked by eye. Each principal component is a vector of 64 pixel weights, so it can be shown as an image, and so can every reconstruction. In particular, I am going to use this to study one main question: \emph{how does the number of principal components $m$ affect how much of a digit image is kept?} I look at this in three ways: the variance that $m$ components explain, how well the images can be reconstructed from $m$ components, and how accurately a classifier can tell the digits apart using only $m$ components.
+
+\section{Methodology}
+\subsection{Notation and the PCA problem}
+Given observations $x_1,\ldots,x_N\in\mathbb{R}^d$, define the mean $\bar x = N^{-1}\sum_i x_i$ and the centered observations $z_i = x_i - \bar x$. Let $Z\in\mathbb{R}^{N\times d}$ have rows $z_i^\top$, and let $S = N^{-1}Z^\top Z$ be the covariance matrix, with eigenvalues $\lambda_1\geq\cdots\geq\lambda_d\geq 0$ and orthonormal eigenvectors $u_1,\ldots,u_d$. For a number of components $1\leq m<d$, PCA looks for an orthonormal basis $V\in\mathbb{R}^{d\times m}$ with $V^\top V = I_m$ and coordinates $T\in\mathbb{R}^{N\times m}$ that best reconstruct the centered data,
+\begin{equation}
+    \min_{\substack{V^\top V=I_m\\ T\in\mathbb{R}^{N\times m}}} J(T,V) := \frac{1}{N}\big\|Z - TV^\top\big\|_F^2 .
+    \label{eq:pca}
+\end{equation}
+
+\subsection{Solving the PCA problem}
+For a fixed $V$, using $V^\top V = I_m$ and completing the square, we have that
+\begin{equation}
+    \|Z - TV^\top\|_F^2 = \|Z\|_F^2 - \|ZV\|_F^2 + \|T - ZV\|_F^2 .
+\end{equation}
+Only the last term depends on $T$, so the optimal coordinates are $T^\ast = ZV$ and the reconstruction is $\widehat Z = ZVV^\top$. In other words, each reconstructed observation $\hat z_i = Pz_i$ is the orthogonal projection of $z_i$ onto the column space of $V$, where $P = VV^\top$. Plugging $T^\ast$ back in and using that $I-P$ is a symmetric idempotent, we get
+\begin{equation}
+    J(ZV, V) = \operatorname{tr}(S) - \operatorname{tr}(V^\top S V).
+\end{equation}
+Since $\operatorname{tr}(S)$ is the total variance and does not depend on $V$, minimizing the reconstruction error is the same as maximizing $\operatorname{tr}(V^\top S V)$, which is the variance of the projected coordinates. Writing $S = \sum_j \lambda_j u_j u_j^\top$ gives $\operatorname{tr}(V^\top SV) = \sum_j \lambda_j a_j$ with weights $a_j = \|V^\top u_j\|_2^2 \in [0,1]$ that sum to $m$, so $\operatorname{tr}(V^\top SV) \leq \sum_{j\leq m}\lambda_j$. This bound is attained by $V^\ast = [u_1,\ldots,u_m]$, so the top $m$ eigenvectors of $S$ are the principal directions, and the smallest possible error is the variance that was left out,
+\begin{equation}
+    J(ZV^\ast, V^\ast) = \sum_{j>m}\lambda_j .
+    \label{eq:eckart}
+\end{equation}
+This is the Eckart--Young theorem \cite{Eckart:1936} applied to $Z$. The fraction of the total variance explained by component $j$ is $\lambda_j/\operatorname{tr}(S)$, and a new image $x$ is compressed to its $m$ scores $V^{\ast\top}(x - \bar x)$ and reconstructed as $\hat x = \bar x + V^\ast V^{\ast\top}(x - \bar x)$.
+
+\subsection{Computing PCA with the SVD}
+In practice, I never form $S$. Instead, I take the thin SVD of the centered data, $Z = Q\Sigma U^\top$, where $Q$ and $U$ have orthonormal columns and $\Sigma = \operatorname{diag}(\sigma_1,\ldots,\sigma_d)$ with $\sigma_1\geq\cdots\geq\sigma_d\geq 0$. Then $S = N^{-1}U\Sigma^2U^\top$, which is an eigendecomposition, so the columns of $U$ are the eigenvectors $u_j$ and $\lambda_j = \sigma_j^2/N$. The optimal coordinates are $T^\ast = ZV^\ast = Q_m\Sigma_m$, the first $m$ columns of $Q\Sigma$. Each $u_j$ is only defined up to its sign, so I fix the sign by making its largest entry in absolute value positive.
+
+\subsection{Implementation choices}
+I implemented PCA directly from the SVD above using NumPy's \texttt{linalg.svd}, and checked it against scikit-learn's \texttt{PCA} class \cite{Pedregosa:2011}. The eigenvalues match, and the principal directions match up to sign. I center the pixels but do not scale them to unit variance. All of the pixels are measured in the same units, and standardizing would give the almost-blank pixels on the border of the image the same weight as the pixels that actually hold the strokes of the digit.
+
+\section{Experimental Results}
+\subsection{Data and setup}
+I use the handwritten digits dataset that comes with scikit-learn \cite{Pedregosa:2011}, which is a copy of the test set of the UCI Optical Recognition of Handwritten Digits data \cite{Alpaydin:1998}. It has $n = 1{,}797$ images of the digits 0--9, with about 180 images per digit. Each image is an $8\times 8$ grid of integers from 0 to 16 that give how much ink falls in each block of the original scan, so flattening it gives $d = 64$ features. Three of the pixels are 0 in every image.
+
+For the variance and visualization results, I fit PCA on all 1{,}797 images, since these do not involve any prediction. For the comparison across $m$, I split the data into 1{,}347 training images and 450 test images, stratified by digit with random seed 0. I fit PCA on the training images only, so the test images play no part in choosing the components. Then, for each $m \in \{1,2,3,5,10,15,20,30,40,64\}$, I train a multinomial logistic regression classifier (scikit-learn defaults: L2 penalty with $C = 1$, no tuning) on the $m$ training scores and report two metrics on the test set: classification accuracy, and the mean squared reconstruction error per pixel. At $m = 64$ the projection is just an invertible change of basis, so this case is the same as classifying the raw pixels and serves as the baseline.
+
+\subsection{Most of the variance lies in a few components}
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.85\linewidth]{figures/explained_variance.png}
+    \caption{Left: percentage of the total variance explained by each of the first 30 principal components. Right: cumulative explained variance, with the 90\% level marked.}
+    \label{fig:variance}
+\end{figure}
+
+Figure~\ref{fig:variance} shows how the variance is spread across the components. The first component explains 14.9\% of the variance, the second 13.6\%, and the first ten together 73.8\%. After that, the explained variance decays slowly: 5 components reach 50\%, 13 reach 80\%, 21 reach 90\%, 29 reach 95\%, and 41 reach 99\%. So the digits lie close to a subspace of about 20--30 dimensions inside the 64-dimensional pixel space. There is no sharp ``elbow'' in the scree plot, which means the choice of $m$ comes down to how much variance one is willing to lose rather than a clear gap in the spectrum.
+
+\subsection{The first two components already show the classes}
+\begin{figure}[t]
+    \centering
+    \begin{minipage}[c]{0.52\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{figures/pc_scatter.png}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{0.45\linewidth}
+        \caption{Every image projected onto the first two principal components and colored by its true digit. Circled labels mark the median position of each digit. The labels were not used to fit PCA.}
+        \label{fig:scatter}
+    \end{minipage}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/eigendigits.png}
+    \caption{The mean image (left) and the first ten principal directions, each reshaped to $8\times 8$, with the percentage of variance each one explains. Red pixels have positive weight and blue pixels have negative weight.}
+    \label{fig:eigendigits}
+\end{figure}
+
+Figure~\ref{fig:scatter} shows every image projected onto the first two components. Even though these two directions only explain 28.5\% of the variance, and PCA never sees the labels, several digits form clear groups: 0 sits by itself at negative PC2, 4 and 6 are at large positive PC1, 3 and 9 are at large negative PC1, and 1 and 7 are at large positive PC2. On the other hand, 2, 5, and 8 overlap heavily in the middle. This makes sense, since PCA looks for the directions of greatest variance, which do not have to be the directions that best separate the classes.
+
+Figure~\ref{fig:eigendigits} shows where this structure comes from. Each principal direction shows a pattern of pixels that brighten and darken together across the dataset. For example, PC2 puts positive weight on the center column of the image and negative weight on the left and right columns. This matches how PC2 orders the digits in Figure~\ref{fig:scatter}: digits that are mostly a single vertical stroke down the middle (1 and 7) score high, while 0, which has ink on both sides and an empty center, scores the lowest.
+
+\subsection{Effect of the number of components \texorpdfstring{$m$}{m}}
+\begin{figure}[t]
+    \centering
+    \begin{minipage}[c]{0.50\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{figures/reconstructions.png}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{0.46\linewidth}
+        \centering
+        \small
+        \begin{tabular}{rcc}
+            \toprule
+            $m$ & Accuracy (\%) & MSE \\
+            \midrule
+            1  & 36.9 & 16.15 \\
+            2  & 58.9 & 13.57 \\
+            3  & 70.4 & 11.47 \\
+            5  & 85.3 & 8.72 \\
+            10 & 94.7 & 5.05 \\
+            15 & 94.4 & 3.21 \\
+            20 & 96.2 & 2.10 \\
+            30 & 96.2 & 0.81 \\
+            40 & 96.7 & 0.24 \\
+            64 & 96.4 & 0.00 \\
+            \bottomrule
+        \end{tabular}
+    \end{minipage}
+    \caption{Left: five test images (first column) reconstructed from their first $m$ principal component scores. Right: test accuracy (\%) of logistic regression on the first $m$ scores, and mean squared reconstruction error per pixel on the test images. PCA and the classifier were fit on 1{,}347 training images and evaluated on 450 test images.}
+    \label{fig:recon}
+\end{figure}
+
+Figure~\ref{fig:recon} shows what happens to the test images as components are added. With $m = 1$ or $2$, every reconstruction is a blurry shape close to the mean image. By $m = 5$ to $10$, the overall shape of each digit can be recognized, and by $m = 20$ the reconstructions are close to the originals. At $m = 64$ the reconstruction is exact.
+
+The table in Figure~\ref{fig:recon} puts numbers on this. The reconstruction error falls steadily as $m$ grows, which is what Eq.~\eqref{eq:eckart} leads us to expect. For reference, the average variance per pixel of the test images is 18.9, which is roughly the error of predicting every image by the mean image. The more interesting result is that the classification accuracy rises much faster than the reconstruction error falls. With 5 components, which keep only about half of the variance, the classifier already gets 85.3\%. With 10 components it gets 94.7\%, and with 20 components it gets 96.2\%, which is within 0.2 percentage points of the 96.4\% from all 64 pixels. Past about 20 components, adding more makes no real difference to the accuracy even though the reconstructions keep improving. In other words, the low-variance components mostly describe small differences in how each person wrote the digit rather than which digit it is.
+
+\section{Conclusion}
+To answer the original question, a handwritten digit needs far fewer than 64 numbers to be described. About 20 principal components keep 90\% of the variance, give reconstructions that are close to the originals, and give the same classification accuracy as the raw pixels. Even two components, chosen without any knowledge of the labels, separate several of the digit classes. The most interesting thing I learned from this study is that ``how much variance is kept'' and ``how much useful information is kept'' are not the same thing: the accuracy saturated long before the reconstruction error did.
+
+This study has some clear limitations. The accuracy results come from a single train/test split, so small differences between values of $m$ (for example, 96.2\% versus 96.7\%) are within what a different split could change, and in order to get error bars I would need to use cross-validation. The images are also very small, and PCA is linear, so it cannot separate the overlapping digits (2, 5, and 8) as well as a nonlinear method might. Natural next steps would be to compare PCA to a supervised linear method such as linear discriminant analysis, which picks directions that separate the classes instead of directions of high variance, and to a nonlinear method such as kernel PCA.
+
+\paragraph{Code availability.} All code, figures, and result tables are in \url{https://github.com/brendanelestrange/MATH513_Final_Project}. The results in this paper were produced by \texttt{pca\_digits.py} at commit \texttt{4cf872c}.
+
+\paragraph{AI assistance.} I used Claude (Anthropic) to help write and debug the analysis code, format the \LaTeX, and edit the writing. I checked the code, the mathematical derivations, and the references myself, and every result reported here comes from running the code.
+
+\bibliographystyle{siam}
+\bibliography{final_project/references}
+
+\end{document}
