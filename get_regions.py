@@ -4,7 +4,9 @@ import os
 import numpy as np
 import pandas as pd
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "allData")
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(HERE, "allData")
+RESULTS_DIR = os.path.join(HERE, "results")
 REGIONS = ("VISp", "MOs")
 
 
@@ -82,8 +84,6 @@ def summary(regions=REGIONS):
 
 if __name__ == "__main__":
     df = summary()
-    df.to_csv(os.path.join(os.path.dirname(DATA_DIR), "region_summary.csv"), index=False)
-    print(df.to_string(index=False))
-    both = df[(df[list(REGIONS)] > 0).all(axis=1)]
-    print(f"\n{len(both)} sessions have both {' and '.join(REGIONS)}:")
-    print(both.to_string(index=False))
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    df.to_csv(os.path.join(RESULTS_DIR, "region_summary.csv"), index=False)
+    print(df[(df[list(REGIONS)] > 0).all(axis=1)].to_string(index=False))

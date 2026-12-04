@@ -4,6 +4,8 @@ are correlated across trials, consistently across mice.
     python region_pairs.py          distant pairs (centroids >= MIN_DIST_UM apart)
     python region_pairs.py close    nearby pairs  (centroids <  MIN_DIST_UM apart)
 
+Writes results/region_pairs_sessions.csv and results/region_pairs_summary[_close].csv.
+
 Per-session PC1 scores are cached in ~/region_pairs_cache, so only the first run is slow.
 """
 import os
@@ -12,8 +14,8 @@ import sys
 import numpy as np
 import pandas as pd
 
-from final_project import HERE, pc1_scores, remove_drift, spike_count_matrix
-from get_regions import (cluster_positions, cluster_regions, good_clusters, list_sessions,
+from final_project import pc1_scores, remove_drift, spike_count_matrix
+from get_regions import (RESULTS_DIR, cluster_positions, cluster_regions, good_clusters, list_sessions,
                          load_region_spikes, load_trials)
 
 MIN_NEURONS = 10   # per region per session
@@ -96,8 +98,8 @@ def summarize(pairs, centroid, close=False):
 if __name__ == "__main__":
     close = sys.argv[1:] == ["close"]
     pairs, centroid = pair_correlations()
-    pairs.to_csv(os.path.join(HERE, "region_pairs_sessions.csv"), index=False)
     table = summarize(pairs, centroid, close)
-    table.to_csv(os.path.join(HERE, "region_pairs_summary_close.csv" if close else "region_pairs_summary.csv"),
-                 index=False)
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    pairs.to_csv(os.path.join(RESULTS_DIR, "region_pairs_sessions.csv"), index=False)
+    table.to_csv(os.path.join(RESULTS_DIR, f"region_pairs_summary{'_close' if close else ''}.csv"), index=False)
     print(table.round(3).to_string(index=False))

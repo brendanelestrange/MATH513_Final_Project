@@ -1,48 +1,31 @@
-"""
-MATH 513 final project: does pre-stimulus population activity in mouse primary
-visual cortex (VISp) and secondary motor cortex (MOs) predict whether the mouse
-engages with the upcoming trial?
+"""Does pre-stimulus population activity in VISp and MOs predict whether the mouse
+engages with the upcoming trial? (Steinmetz et al., 2019)
 
-Data: Steinmetz et al. (2019). For each session and region:
-  1. Count each neuron's spikes in a pre-stimulus window: an n_trials x n_neurons matrix.
+For each session and region:
+  1. Count each neuron's spikes in a pre-stimulus window -> n_trials x n_neurons matrix.
   2. Optionally remove each neuron's slow drift across the session.
-  3. Center, run PCA, and project each trial onto PC1: one score z per trial.
-  4. Compare z between engaged and missed trials, and correct and wrong trials, with an AUC.
+  3. Center, run PCA, and project each trial onto PC1 -> one score z per trial.
+  4. AUC of z for engaged vs. missed and correct vs. wrong trials.
+
+    python final_project.py   -> results/engagement_results.csv
 """
 import os
 
 import numpy as np
 import pandas as pd
 
-from get_regions import load_region_spikes, load_trials
+from get_regions import RESULTS_DIR, load_region_spikes, load_trials
 
-# Sessions with neurons in both VISp and MOs (good units; counts from region_summary.csv)
-#   session                VISp  MOs
-#   Cori_2016-12-14         178  113
-#   Forssmann_2017-11-01     39   92
-#   Hench_2017-06-15         48  113
-#   Lederberg_2017-12-05     66    6   <- very few MOs
-#   Lederberg_2017-12-07     42  186
-#   Muller_2017-01-07       133   65
-#   Radnitz_2017-01-08       94   80
-#   Radnitz_2017-01-09      162  166
-#   Theiler_2017-10-11       15   54   <- very few VISp
+# Sessions with good units in both VISp and MOs (see results/region_summary.csv)
 SESSIONS = [
-    "Cori_2016-12-14",
-    "Forssmann_2017-11-01",
-    "Hench_2017-06-15",
-    "Lederberg_2017-12-05",
-    "Lederberg_2017-12-07",
-    "Muller_2017-01-07",
-    "Radnitz_2017-01-08",
-    "Radnitz_2017-01-09",
-    "Theiler_2017-10-11",
+    "Cori_2016-12-14", "Forssmann_2017-11-01", "Hench_2017-06-15",
+    "Lederberg_2017-12-05", "Lederberg_2017-12-07", "Muller_2017-01-07",
+    "Radnitz_2017-01-08", "Radnitz_2017-01-09", "Theiler_2017-10-11",
 ]
 REGIONS = ("VISp", "MOs")
 WINDOW = (-0.5, 0.0)  # seconds relative to stimulus onset
 DRIFT_WIN = 31        # trials (about 2 min) in the moving average treated as drift
 MIN_TRIALS = 10       # fewest trials per group for an AUC
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def spike_count_matrix(spike_times, event_times, window=WINDOW):
@@ -60,39 +43,24 @@ def remove_drift(X, w=DRIFT_WIN):
 
 
 def pc1_scores(X):
-    """Center X, take PC1 of its covariance matrix, and project every row onto it.
-
-    PC1's sign is arbitrary, so it is flipped to make its loadings sum to >= 0:
-    z > 0 then means more population firing than average.
-    """
+    """Project the centered rows of X onto PC1, signed so z > 0 means above-average firing."""
     Xc = X - X.mean(axis=0)
-    _, evecs = np.linalg.eigh(Xc.T @ Xc / (len(Xc) - 1))  # eigenvalues in ascending order
+    _, evecs = np.linalg.eigh(Xc.T @ Xc / (len(Xc) - 1))  # eigenvalues ascending
     w1 = evecs[:, -1]
     return Xc @ (w1 if w1.sum() >= 0 else -w1)
 
 
 def auc(pos, neg):
-    """P(a random value from pos > a random value from neg); ties count half."""
+    """P(random value from pos > random value from neg); ties count half."""
     diff = pos[:, None] - neg[None, :]
     return (diff > 0).mean() + 0.5 * (diff == 0).mean()
 
 
-def session_scores(session):
-    """The session's trials, and per region its neuron count and raw/detrended PC1 scores."""
-    trials = load_trials(session)
-    spikes = load_region_spikes(session, regions=REGIONS)
-    scores = {}
-    for r in REGIONS:
-        X = spike_count_matrix(spikes[r]["spike_times"], trials.stim_time.to_numpy())
-        scores[r] = {"neurons": X.shape[1], "raw": pc1_scores(X), "detrended": pc1_scores(remove_drift(X))}
-    return trials, scores
-
-
 def engagement_analysis():
-    """AUC of PC1 scores for engaged vs. missed and correct vs. wrong trials."""
     rows = []
     for s in SESSIONS:
-        trials, scores = session_scores(s)
+        trials = load_trials(s)
+        spikes = load_region_spikes(s, regions=REGIONS)
         # Blank-screen trials are left out: holding still is the correct answer there.
         stim = trials.stim_present.to_numpy()
         responded = trials.choice.to_numpy() != 0
@@ -104,33 +72,20 @@ def engagement_analysis():
             "wrong": stim & responded & ~correct,
         }
         for r in REGIONS:
-            row = {"session": s, "region": r, "neurons": scores[r]["neurons"]}
+            X = spike_count_matrix(spikes[r]["spike_times"], trials.stim_time.to_numpy())
+            z = {"raw": pc1_scores(X), "detrended": pc1_scores(remove_drift(X))}
+            row = {"session": s, "region": r, "neurons": X.shape[1]}
             row.update({f"n_{g}": int(m.sum()) for g, m in groups.items()})
             for a, b in (("engaged", "miss"), ("correct", "wrong")):
                 enough = min(groups[a].sum(), groups[b].sum()) >= MIN_TRIALS
-                for version in ("raw", "detrended"):
-                    z = scores[r][version]
-                    row[f"auc_{a}_{version}"] = auc(z[groups[a]], z[groups[b]]) if enough else np.nan
+                for v in z:
+                    row[f"auc_{a}_{v}"] = auc(z[v][groups[a]], z[v][groups[b]]) if enough else np.nan
             rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def cross_region_analysis():
-    """Earlier result: Pearson r between VISp and MOs PC1 scores across trials."""
-    rows = []
-    for s in SESSIONS:
-        _, scores = session_scores(s)
-        rows.append({"session": s, **{
-            f"r_{v}": np.corrcoef(scores["VISp"][v], scores["MOs"][v])[0, 1] for v in ("raw", "detrended")}})
-    # TODO (null test): what r would you expect if the trial pairing between VISp
-    # and MOs meant nothing? Compare each session's r against that.
     return pd.DataFrame(rows)
 
 
 if __name__ == "__main__":
     results = engagement_analysis()
-    results.to_csv(os.path.join(HERE, "engagement_results.csv"), index=False)
-    pd.set_option("display.width", 200)
-    print(f"Does pre-stimulus PC1 predict engagement?  window = {WINDOW} s, trials with a stimulus only")
-    print("AUC = P(z on an engaged trial > z on a missed trial); 0.5 = no prediction\n")
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    results.to_csv(os.path.join(RESULTS_DIR, "engagement_results.csv"), index=False)
     print(results.round(2).to_string(index=False))
