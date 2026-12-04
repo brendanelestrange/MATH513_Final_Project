@@ -1,0 +1,8 @@
+samples=1797 features=64 classes=10 zero_variance_pixels=3
+train=1347 test=450 seed=0
+PC1=14.89% PC2=13.62% PC1+PC2=28.51%
+top10_cumulative=73.82%
+components needed: 50%->5, 80%->13, 90%->21, 95%->29, 99%->41
+test accuracy: k=1:36.9%, k=2:58.9%, k=3:70.4%, k=5:85.3%, k=10:94.7%, k=15:94.4%, k=20:96.2%, k=30:96.2%, k=40:96.7%, k=64:96.4%
+reconstruction MSE: k=1:16.150, k=2:13.573, k=3:11.465, k=5:8.722, k=10:5.053, k=15:3.212, k=20:2.099, k=30:0.810, k=40:0.239, k=64:0.000
+mean per-pixel variance of test set=18.920
